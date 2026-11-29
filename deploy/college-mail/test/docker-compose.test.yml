@@ -1,0 +1,8 @@
+services:
+  caddy:
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile.main:ro
+      - ./test/Caddyfile.test:/etc/caddy/Caddyfile:ro
+  roundcube:
+    volumes:
+      - ./test/roundcube-test.php:/var/roundcube/config/zz-test.php:ro
