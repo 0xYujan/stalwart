@@ -138,8 +138,9 @@ apply immediately. IDs that have been used, and the address each one created,
 are recorded in `data/signup/used-ids.json`.
 
 Other safeguards built in: reserved names (`admin`, `postmaster`, `abuse`
-and so on) can't be taken, passwords must be at least 10 characters, each IP
-gets 10 attempts per 15 minutes, and the form is protected against CSRF. Each
+and so on) can't be taken, passwords must be at least 10 characters, an IP
+that enters 30 wrong IDs or codes is blocked for 15 minutes (successful
+sign-ups never count, so a whole campus on one IP is fine), and the form is protected against CSRF. Each
 mailbox gets `QUOTA_MB` of storage (2 GB by default).
 
 To remove or reset an account, use the web admin (`https://mail.example.edu.np/admin`).

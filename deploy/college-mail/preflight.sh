@@ -35,13 +35,15 @@ else
 fi
 
 echo "== DNS"
-command -v dig >/dev/null || { echo "  installing dig..."; (apt-get install -y -qq dnsutils || yum install -y -q bind-utils) >/dev/null 2>&1; }
+# DNS lookups use getent (always present) so no extra packages are needed.
+lookup_a()   { getent ahostsv4 "$1" 2>/dev/null | awk '{print $1; exit}'; }
+lookup_ptr() { getent hosts "$1" 2>/dev/null | awk '{print $2; exit}'; }
 PUB_IP=$(curl -4 -fsS https://api.ipify.org 2>/dev/null || true)
-A_IP=$(dig +short A "$HOST" | tail -1)
+A_IP=$(lookup_a "$HOST")
 echo "  Public IP of this VPS: ${PUB_IP:-unknown}"
 [ -n "$A_IP" ] && [ "$A_IP" = "$PUB_IP" ] && ok "A record $HOST -> $A_IP" || bad "A record for $HOST is '${A_IP:-missing}', should be $PUB_IP"
 if [ -n "$PUB_IP" ]; then
-  PTR=$(dig +short -x "$PUB_IP" | sed 's/\.$//')
+  PTR=$(lookup_ptr "$PUB_IP")
   [ "$PTR" = "$HOST" ] && ok "Reverse DNS (PTR) $PUB_IP -> $PTR" || bad "Reverse DNS is '${PTR:-missing}', set it to $HOST in your VPS provider's panel"
 fi
 
@@ -49,7 +51,7 @@ echo "== Blocklists"
 if [ -n "$PUB_IP" ]; then
   REV=$(echo "$PUB_IP" | awk -F. '{print $4"."$3"."$2"."$1}')
   for BL in zen.spamhaus.org bl.spamcop.net b.barracudacentral.org; do
-    R=$(dig +short "$REV.$BL" A | head -1)
+    R=$(lookup_a "$REV.$BL")
     case "$R" in
       127.255.255.*|"") ok "Not listed on $BL" ;;   # 127.255.255.x = query refused (public resolver), not a listing
       *) bad "IP is listed on $BL ($R): request delisting or ask for a different IP" ;;
@@ -59,7 +61,9 @@ fi
 
 echo "== Local ports free"
 for P in 25 80 443 465 587 993 4190 8080; do
-  if ss -ltn "( sport = :$P )" 2>/dev/null | grep -q LISTEN; then bad "Port $P already in use (stop the other service, e.g. postfix/apache)"; else ok "Port $P free"; fi
+  HEX=$(printf ':%04X' "$P")
+  # State 0A = LISTEN in /proc/net/tcp{,6}; works without ss/netstat installed.
+  if awk -v h="$HEX" '$2 ~ h"$" && $4 == "0A" {f=1} END {exit !f}' $(ls /proc/net/tcp /proc/net/tcp6 2>/dev/null); then bad "Port $P already in use (stop the other service, e.g. postfix/apache)"; else ok "Port $P free"; fi
 done
 
 echo

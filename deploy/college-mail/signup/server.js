@@ -205,21 +205,17 @@ function validate(form) {
 }
 
 // ---------- Rate limiting (per IP, in memory) ----------
+// Only failed ID/code checks count, so a whole campus behind one shared IP
+// can still sign up, while guessing IDs or codes is slowed down.
 
-const attempts = new Map();
-function rateLimited(ip) {
-  const now = Date.now();
-  const windowMs = 15 * 60 * 1000;
-  const list = (attempts.get(ip) || []).filter((t) => now - t < windowMs);
-  list.push(now);
-  attempts.set(ip, list);
-  return list.length > 10;
-}
+const FAIL_LIMIT = Number(env('FAILED_ATTEMPTS_PER_15_MIN', '30'));
+const WINDOW_MS = 15 * 60 * 1000;
+const failures = new Map();
+const recentFailures = (ip) => (failures.get(ip) || []).filter((t) => Date.now() - t < WINDOW_MS);
+const rateLimited = (ip) => recentFailures(ip).length >= FAIL_LIMIT;
+const recordFailure = (ip) => failures.set(ip, [...recentFailures(ip), Date.now()]);
 setInterval(() => {
-  const now = Date.now();
-  for (const [ip, list] of attempts) {
-    if (list.every((t) => now - t > 15 * 60 * 1000)) attempts.delete(ip);
-  }
+  for (const ip of failures.keys()) if (!recentFailures(ip).length) failures.delete(ip);
 }, 5 * 60 * 1000).unref();
 
 // ---------- HTML ----------
@@ -355,22 +351,28 @@ async function handlePost(req, res) {
   if (!cookies.signup_csrf || form.csrf !== cookies.signup_csrf) {
     return fail(400, ['Your session expired. Please submit the form again.']);
   }
-  if (rateLimited(clientIp(req))) {
-    return fail(429, ['Too many attempts. Please wait 15 minutes and try again.']);
+  const ip = clientIp(req);
+  if (rateLimited(ip)) {
+    return fail(429, ['Too many failed attempts. Please wait 15 minutes and try again.']);
   }
 
   const v = validate(form);
-  if (v.errors.length) return fail(400, v.errors);
+  if (v.errors.length) {
+    if (v.errors.includes('The sign-up code is not correct.')) recordFailure(ip);
+    return fail(400, v.errors);
+  }
 
   return serial(async () => {
     const needId = CONFIG.mode === 'id' || CONFIG.mode === 'both';
     let used;
     if (needId) {
       if (!loadAllowedIds().has(v.collegeId)) {
+        recordFailure(ip);
         return fail(403, ['That college ID is not on the list. Contact the college IT office if you think this is a mistake.']);
       }
       used = loadUsedIds();
       if (used[v.collegeId]) {
+        recordFailure(ip);
         return fail(409, ['An email address has already been created with that college ID. Contact the college IT office if you need help.']);
       }
     }

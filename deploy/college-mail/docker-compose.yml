@@ -63,6 +63,7 @@ services:
       SIGNUP_MODE: ${SIGNUP_MODE:-id}
       SIGNUP_CODE: ${SIGNUP_CODE:-}
       QUOTA_MB: ${QUOTA_MB:-2048}
+      FAILED_ATTEMPTS_PER_15_MIN: ${FAILED_ATTEMPTS_PER_15_MIN:-30}
     volumes:
       - ./data/signup:/data
     networks: [mail]
