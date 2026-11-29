@@ -1,0 +1,25 @@
+# College mail server: Stalwart (SMTP, IMAP, JMAP, web admin and account portal).
+# Usage: cp .env.example .env, edit it, then `docker compose up -d`.
+services:
+  stalwart:
+    # Official image. Pin a specific version tag once you have tested one.
+    image: stalwartlabs/stalwart:${STALWART_TAG:-latest}
+    container_name: stalwart
+    restart: unless-stopped
+    hostname: ${MAIL_HOSTNAME}
+    env_file: .env
+    environment:
+      STALWART_HOSTNAME: ${MAIL_HOSTNAME}
+      STALWART_PUBLIC_URL: https://${MAIL_HOSTNAME}
+    ports:
+      - "25:25"     # SMTP: receiving mail from Gmail, Outlook, etc.
+      - "465:465"   # SMTPS: sending from mail apps (implicit TLS)
+      - "587:587"   # Submission: sending from mail apps (STARTTLS)
+      - "993:993"   # IMAPS: reading mail in mail apps
+      - "4190:4190" # ManageSieve: filters / vacation replies
+      - "443:443"   # HTTPS: web admin, account portal, JMAP, autoconfig, MTA-STS
+      - "80:80"     # HTTP: ACME (Let's Encrypt) certificate challenges
+      - "127.0.0.1:8080:8080" # First-time setup only, reach it through an SSH tunnel
+    volumes:
+      - ./data/etc:/etc/stalwart
+      - ./data/lib:/var/lib/stalwart
