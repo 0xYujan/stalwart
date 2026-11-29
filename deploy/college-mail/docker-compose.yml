@@ -1,5 +1,5 @@
-# College mail server: Stalwart (SMTP, IMAP, JMAP, web admin and account portal).
-# Usage: cp .env.example .env, edit it, then `docker compose up -d`.
+# College mail server: Stalwart (mail), Roundcube (webmail), sign-up page, Caddy (HTTPS).
+# Usage: cp .env.example .env, edit it, then `docker compose up -d --build`.
 services:
   stalwart:
     # Official image. Pin a specific version tag once you have tested one.
@@ -7,19 +7,83 @@ services:
     container_name: stalwart
     restart: unless-stopped
     hostname: ${MAIL_HOSTNAME}
-    env_file: .env
     environment:
       STALWART_HOSTNAME: ${MAIL_HOSTNAME}
       STALWART_PUBLIC_URL: https://${MAIL_HOSTNAME}
+      STALWART_RECOVERY_ADMIN: ${STALWART_RECOVERY_ADMIN:-}
     ports:
       - "25:25"     # SMTP: receiving mail from Gmail, Outlook, etc.
       - "465:465"   # SMTPS: sending from mail apps (implicit TLS)
-      - "587:587"   # Submission: sending from mail apps (STARTTLS)
       - "993:993"   # IMAPS: reading mail in mail apps
       - "4190:4190" # ManageSieve: filters / vacation replies
-      - "443:443"   # HTTPS: web admin, account portal, JMAP, autoconfig, MTA-STS
-      - "80:80"     # HTTP: ACME (Let's Encrypt) certificate challenges
-      - "127.0.0.1:8080:8080" # First-time setup only, reach it through an SSH tunnel
+      - "127.0.0.1:8080:8080" # Web admin for first-time setup, reach it through an SSH tunnel
     volumes:
-      - ./data/etc:/etc/stalwart
-      - ./data/lib:/var/lib/stalwart
+      - ./data/stalwart/etc:/etc/stalwart
+      - ./data/stalwart/lib:/var/lib/stalwart
+    networks:
+      mail:
+        # Lets webmail reach Stalwart by its public name (so TLS certificates match)
+        # without leaving the server.
+        aliases:
+          - ${MAIL_HOSTNAME}
+
+  roundcube:
+    image: roundcube/roundcubemail:${ROUNDCUBE_TAG:-latest}
+    container_name: roundcube
+    restart: unless-stopped
+    depends_on: [stalwart]
+    environment:
+      COLLEGE_NAME: ${COLLEGE_NAME}
+      ROUNDCUBEMAIL_DEFAULT_HOST: ssl://${MAIL_HOSTNAME}
+      ROUNDCUBEMAIL_DEFAULT_PORT: "993"
+      ROUNDCUBEMAIL_SMTP_SERVER: ssl://${MAIL_HOSTNAME}
+      ROUNDCUBEMAIL_SMTP_PORT: "465"
+      ROUNDCUBEMAIL_USERNAME_DOMAIN: ${MAIL_DOMAIN}
+      ROUNDCUBEMAIL_DB_TYPE: sqlite
+      ROUNDCUBEMAIL_SKIN: elastic
+      ROUNDCUBEMAIL_PLUGINS: archive,zipdownload,markasjunk,newmail_notifier
+      ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE: 25M
+      ROUNDCUBEMAIL_REQUEST_PATH: /
+    volumes:
+      - ./data/roundcube/db:/var/roundcube/db
+      - ./roundcube/custom.php:/var/roundcube/config/custom.php:ro
+    networks: [mail]
+
+  signup:
+    build: ./signup
+    container_name: signup
+    restart: unless-stopped
+    depends_on: [stalwart]
+    environment:
+      STALWART_URL: http://stalwart:8080
+      STALWART_ADMIN_CREDENTIALS: ${SIGNUP_ADMIN_CREDENTIALS}
+      MAIL_DOMAIN: ${MAIL_DOMAIN}
+      COLLEGE_NAME: ${COLLEGE_NAME}
+      WEBMAIL_URL: https://${WEBMAIL_HOSTNAME}/
+      SIGNUP_MODE: ${SIGNUP_MODE:-id}
+      SIGNUP_CODE: ${SIGNUP_CODE:-}
+      QUOTA_MB: ${QUOTA_MB:-2048}
+    volumes:
+      - ./data/signup:/data
+    networks: [mail]
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: caddy
+    restart: unless-stopped
+    depends_on: [stalwart, roundcube, signup]
+    environment:
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME}
+      MAIL_DOMAIN: ${MAIL_DOMAIN}
+      WEBMAIL_HOSTNAME: ${WEBMAIL_HOSTNAME}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy:/data
+    networks: [mail]
+
+networks:
+  mail:

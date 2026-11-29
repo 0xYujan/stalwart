@@ -1,14 +1,22 @@
 # College mail server
 
-A self-hosted, Gmail-style mail service for a college, built on the official
-[Stalwart](https://stalw.art) Docker image. This folder holds the deployment
-files only; the server code in the rest of this repository is not modified.
+A self-hosted, Gmail-style mail service for a college. Students and staff sign
+up with their college ID, then read and send mail in the browser or any mail
+app. This folder holds the deployment files only; the server code in the rest
+of this repository is not modified.
+
+| Part | What it is | Where |
+|------|------------|-------|
+| [Stalwart](https://stalw.art) | The mail server (SMTP, IMAP, spam filter, DKIM) | `mail.example.edu.np` |
+| [Roundcube](https://roundcube.net) | Gmail-style webmail | `https://webmail.example.edu.np` |
+| `signup/` | College-only sign-up page (small Node app, no dependencies) | `https://webmail.example.edu.np/signup` |
+| [Caddy](https://caddyserver.com) | HTTPS for all of the above, certificates automatic | ports 80/443 |
 
 Plan:
 
 1. **VPS check** (`preflight.sh`)
-2. **Install and set up deliverability** (this README)
-3. Web inbox and college-only sign-up (to come)
+2. **Install and set up deliverability** (sections 2a to 2d)
+3. **Webmail and college-only sign-up** (section 3)
 4. IP warm-up, inbox testing, backups and admin guide (to come)
 
 Throughout, replace `example.edu.np` with your domain and `203.0.113.10`
@@ -40,6 +48,7 @@ Add these at your domain's DNS provider:
 | CNAME | `autoconfig` | `mail.example.edu.np` | Mail apps find settings automatically |
 | CNAME | `autodiscover` | `mail.example.edu.np` | Same, for Outlook |
 | CNAME | `mta-sts` | `mail.example.edu.np` | MTA-STS policy host |
+| CNAME | `webmail` | `mail.example.edu.np` | Webmail and sign-up page |
 
 At your **VPS provider** (not the DNS provider), set the **reverse DNS / PTR**
 of `203.0.113.10` to `mail.example.edu.np`. Gmail and Outlook reject or
@@ -51,27 +60,33 @@ Gmail is strict about IPv6 senders.
 ## 2b. Start the server
 
 ```sh
-cp .env.example .env && nano .env        # set MAIL_HOSTNAME and MAIL_DOMAIN
-mkdir -p data/etc data/lib && sudo chown -R 2000:2000 data   # the image runs as uid 2000
-docker compose up -d
-docker compose logs stalwart | grep -A8 'bootstrap mode'     # temporary admin password
+cp .env.example .env && nano .env      # fill in COLLEGE_NAME, MAIL_DOMAIN, MAIL_HOSTNAME, WEBMAIL_HOSTNAME
+mkdir -p data/stalwart/etc data/stalwart/lib data/signup data/roundcube/db data/caddy
+sudo chown -R 2000:2000 data/stalwart  # the Stalwart image runs as uid 2000
+sudo chown -R 1000:1000 data/signup    # the sign-up app runs as uid 1000
+docker compose up -d stalwart
+./setup.sh
 ```
 
-The setup screen listens only on localhost for safety. From your own computer,
-open a tunnel and browse to http://localhost:8080/admin:
+`setup.sh` does the first-time setup for you (no web UI needed): it creates
+the domain, the admin account and DKIM keys, turns on Let's Encrypt, and
+configures Stalwart to run behind Caddy. It prints the admin password and saves
+it in `.env` as `SIGNUP_ADMIN_CREDENTIALS`, which the sign-up page uses to
+create accounts. Keep `.env` private.
+
+Then start everything else:
 
 ```sh
-ssh -L 8080:127.0.0.1:8080 user@203.0.113.10
+docker compose up -d --build
 ```
 
-In the setup screen:
+The web admin is now at `https://mail.example.edu.np/admin`. In it:
 
-- Set the server hostname to `mail.example.edu.np`.
-- Add the domain `example.edu.np`.
-- Enable automatic TLS certificates (ACME / Let's Encrypt) for
-  `mail.example.edu.np`, `autoconfig`, `autodiscover` and `mta-sts`.
-- Create the `postmaster@` and `abuse@` addresses (big providers expect them).
-- Change the admin password.
+- Check that the Let's Encrypt provider uses the **HTTP-01** challenge
+  (`setup.sh` sets this, because Caddy owns port 443) and that a certificate
+  has been issued for `mail.example.edu.np`. Webmail can't log in until it has.
+- Create the `postmaster@` and `abuse@` addresses (big providers expect them),
+  for example as aliases of the admin account.
 
 ## 2c. DNS records (part two: DKIM and the rest)
 
@@ -96,3 +111,37 @@ ones not already added, in particular:
 
 A brand-new IP has no reputation yet, so even with perfect settings, send
 low volumes for the first few weeks. Step 4 covers the warm-up.
+
+## 3. Webmail and college-only sign-up
+
+**Webmail** is at `https://webmail.example.edu.np`. Users sign in with their
+full address and password. It works like Gmail: inbox, folders, search,
+attachments, drafts, spam button. Phone and desktop apps (Gmail app, Outlook,
+Apple Mail, Thunderbird) also work and usually find the settings by
+themselves; the manual settings are IMAP `mail.example.edu.np` port 993 and
+SMTP port 465, both SSL/TLS.
+
+**Sign-up** is at `https://webmail.example.edu.np/signup`. People choose their
+own address (`name@example.edu.np`) and password. To keep outsiders and
+spammers out, which protects the server's reputation with Gmail and Outlook,
+sign-up is restricted by `SIGNUP_MODE` in `.env`:
+
+| Mode | Who can sign up |
+|------|-----------------|
+| `id` (default) | Anyone whose college ID is in `data/signup/allowed-ids.txt`. Each ID can create one address. |
+| `code` | Anyone who knows `SIGNUP_CODE` (for example, given out in class). |
+| `both` | Must have a listed ID **and** know the code. |
+
+Add IDs by pasting a list or a CSV export (first column = ID) into
+`data/signup/allowed-ids.txt`; see `signup/allowed-ids.example.txt`. Changes
+apply immediately. IDs that have been used, and the address each one created,
+are recorded in `data/signup/used-ids.json`.
+
+Other safeguards built in: reserved names (`admin`, `postmaster`, `abuse`
+and so on) can't be taken, passwords must be at least 10 characters, each IP
+gets 10 attempts per 15 minutes, and the form is protected against CSRF. Each
+mailbox gets `QUOTA_MB` of storage (2 GB by default).
+
+To remove or reset an account, use the web admin (`https://mail.example.edu.np/admin`).
+If someone's account is deleted and they need to sign up again, remove their ID
+from `data/signup/used-ids.json`.

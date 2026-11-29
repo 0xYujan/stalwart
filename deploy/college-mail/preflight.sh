@@ -13,10 +13,15 @@ echo "== Hardware"
 MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 [ "$MEM_MB" -ge 1800 ] && ok "RAM ${MEM_MB} MB" || bad "RAM ${MEM_MB} MB (want 2 GB or more)"
 if [ "$(uname -m)" = "x86_64" ]; then
-  if grep -qw sse4_2 /proc/cpuinfo && grep -qw popcnt /proc/cpuinfo; then
+  MISSING=""
+  for F in cx16 lahf_lm popcnt sse3 ssse3 sse4_1 sse4_2; do   # x86-64-v2 feature set (sse3 shows as "pni")
+    [ "$F" = sse3 ] && F=pni
+    grep -qw "$F" /proc/cpuinfo || MISSING="$MISSING $F"
+  done
+  if [ -z "$MISSING" ]; then
     ok "CPU supports x86-64-v2"
   else
-    bad "CPU lacks x86-64-v2: use the -alpine image tag or ask the provider for a 'host' CPU type"
+    bad "CPU lacks x86-64-v2 (missing:$MISSING): use the -alpine image tag or ask the provider for a 'host' CPU type"
   fi
 fi
 DISK_GB=$(df -BG --output=avail . | tail -1 | tr -dc 0-9)
@@ -53,7 +58,7 @@ if [ -n "$PUB_IP" ]; then
 fi
 
 echo "== Local ports free"
-for P in 25 80 443 465 587 993; do
+for P in 25 80 443 465 587 993 4190 8080; do
   if ss -ltn "( sport = :$P )" 2>/dev/null | grep -q LISTEN; then bad "Port $P already in use (stop the other service, e.g. postfix/apache)"; else ok "Port $P free"; fi
 done
 

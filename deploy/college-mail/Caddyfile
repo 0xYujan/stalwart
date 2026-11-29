@@ -1,0 +1,33 @@
+# Caddy gets HTTPS certificates automatically for every site below.
+
+# Gmail-style webmail, with the sign-up page at /signup
+{$WEBMAIL_HOSTNAME} {
+	encode zstd gzip
+	handle /signup* {
+		reverse_proxy signup:3000
+	}
+	handle {
+		reverse_proxy roundcube:80
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}
+
+# Stalwart: web admin, account portal, JMAP, autoconfig/autodiscover, MTA-STS
+{$MAIL_HOSTNAME}, autoconfig.{$MAIL_DOMAIN}, autodiscover.{$MAIL_DOMAIN}, mta-sts.{$MAIL_DOMAIN} {
+	reverse_proxy stalwart:8080
+	header Strict-Transport-Security "max-age=31536000"
+}
+
+# Plain HTTP: pass Let's Encrypt challenges for the mail host to Stalwart
+# (it needs its own certificate for IMAP/SMTP); redirect everything else.
+http://{$MAIL_HOSTNAME} {
+	handle /.well-known/acme-challenge/* {
+		reverse_proxy stalwart:8080
+	}
+	handle {
+		redir https://{host}{uri} permanent
+	}
+}

@@ -1,0 +1,6 @@
+# One college ID per line. Text after a comma or # is ignored, so you can
+# paste a CSV export whose first column is the ID.
+# Copy this file to data/signup/allowed-ids.txt and replace these examples.
+STU-2026-0001, Example Student
+STU-2026-0002
+STAFF-0042   # Example staff member
